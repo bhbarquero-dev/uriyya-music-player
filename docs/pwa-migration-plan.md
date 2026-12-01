@@ -114,6 +114,27 @@ The current layers stay. All platform access goes behind `src/abstractions`, so 
 
 **Moved to Phase 1, since they cannot rule out a path:** crossfade (already proven with `HTMLAudioElement`), `canPlayType` per format, and `storage.persist()`.
 
+**Partial results (Windows dry run, 2026-12-01):**
+
+| Test | Firefox | Chrome (current, not 138) |
+|---|---|---|
+| Select folder | ✅ Fast, but **shows a confirmation prompt** (to accept every session) | ✅ |
+| See `_uriyya/backup.json` | ✅ Automatic restore is viable | ✅ Writes it |
+| Play | ✅ | ✅ |
+| Automatic downloads | ✅ **All without prompting**, but `uriyya-backup(1).json`, `(2)`... pile up in Downloads | n/a |
+| Offline | ✅ Opens with the server stopped | Not tested |
+| Restore access | n/a | ✅ `granted` without prompting; 190 songs scanned in 67 ms |
+
+**Design implications:**
+- **Firefox backup:** automatic download works, but files must not pile up.
+  - Download only when there are unbacked changes, with a long debounce or when editing pauses, not on every change.
+  - Timestamped file name (`uriyya-backup-YYYYMMDD-HHMM.json`).
+  - On restore, let the user pick the most recent backup.
+- **Known limitation:** in Firefox the backup lands in Downloads, not in the library. Moving it to another machine requires copying it into `_uriyya/` by hand; the app can explain this.
+- **To confirm on the Mac:** whether Chrome 138 restores access after **fully quitting Chrome** (Cmd+Q). It is unclear whether Chrome was fully closed in the Windows run.
+
+**Pending:** repeat everything on the 2014 Mac with Firefox and Chrome 138.
+
 **Outcome:** the user picks one of these for that Mac:
 - Firefox in reduced mode.
 - Chrome 138 used only for the app.
