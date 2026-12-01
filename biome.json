@@ -6,7 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["**", "!!**/dist", "!!src-tauri"]
+		"includes": ["**", "!!**/dist", "!!src-tauri", "!!prototype"]
 	},
 	"formatter": {
 		"enabled": false

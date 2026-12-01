@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uriyya Fase 0</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; max-width: 900px; }
+  section { border: 1px solid #ccc; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  button, label.button { margin: 2px 4px 2px 0; padding: 6px 10px; cursor: pointer; }
+  #log { background: #111; color: #0f0; padding: 8px; height: 220px; overflow: auto; white-space: pre-wrap; font: 12px ui-monospace, monospace; }
+  #songs { max-height: 240px; overflow: auto; margin: 0; padding-left: 20px; }
+  #songs li { cursor: pointer; }
+  #songs li:hover { text-decoration: underline; }
+  .muted { color: #666; }
+</style>
+</head>
+<body>
+<h1>Uriyya: prueba Fase 0</h1>
+<p class="muted" id="env"></p>
+
+<section>
+  <h2>Firefox / Safari: elegir carpeta (webkitdirectory)</h2>
+  <input type="file" id="dirInput" webkitdirectory multiple>
+  <button id="downloadBackups">Descargar backup 3 veces seguidas</button>
+</section>
+
+<section>
+  <h2>Chrome: acceso a carpeta (showDirectoryPicker)</h2>
+  <button id="pickDir">Elegir carpeta</button>
+  <button id="restoreDir">Recuperar acceso guardado</button>
+  <button id="writeBackup">Escribir _uriyya/backup.json</button>
+</section>
+
+<section>
+  <h2>Canciones (clic para reproducir)</h2>
+  <audio id="audio" controls></audio>
+  <ol id="songs"></ol>
+</section>
+
+<section>
+  <h2>Registro</h2>
+  <div id="log"></div>
+</section>
+
+<script>
+const AUDIO_EXTENSIONS = [".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"];
+const BACKUP_PATH = "_uriyya/backup.json";
+const MAX_LISTED_SONGS = 300;
+
+const logElement = document.getElementById("log");
+const audio = document.getElementById("audio");
+const songList = document.getElementById("songs");
+let currentObjectUrl = null;
+let directoryHandle = null;
+
+function log(message) {
+  const time = new Date().toLocaleTimeString();
+  logElement.textContent += `[${time}] ${message}\n`;
+  logElement.scrollTop = logElement.scrollHeight;
+}
+
+function isAudio(name) {
+  const lower = name.toLowerCase();
+  return AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function stripRoot(relativePath) {
+  return relativePath.split("/").slice(1).join("/");
+}
+
+function playFile(file, label) {
+  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+  currentObjectUrl = URL.createObjectURL(file);
+  audio.src = currentObjectUrl;
+  audio.play()
+    .then(() => log(`Reproduciendo: ${label}`))
+    .catch((error) => log(`ERROR al reproducir ${label}: ${error.message}`));
+}
+
+function showSongs(entries) {
+  songList.innerHTML = "";
+  for (const entry of entries.slice(0, MAX_LISTED_SONGS)) {
+    const item = document.createElement("li");
+    item.textContent = entry.relativePath;
+    item.addEventListener("click", async () => playFile(await entry.getFile(), entry.relativePath));
+    songList.appendChild(item);
+  }
+  if (entries.length > MAX_LISTED_SONGS) log(`Se muestran ${MAX_LISTED_SONGS} de ${entries.length} canciones.`);
+}
+
+function buildBackup() {
+  return JSON.stringify({ format: "uriyya-backup", schemaVersion: 1, exportedAt: new Date().toISOString(), playlists: [] }, null, 2);
+}
+
+// ---------- Firefox / Safari: webkitdirectory ----------
+document.getElementById("dirInput").addEventListener("change", async (event) => {
+  const start = performance.now();
+  const files = Array.from(event.target.files);
+  const elapsed = Math.round(performance.now() - start);
+  log(`webkitdirectory: ${files.length} archivos recibidos (${elapsed} ms tras el evento change).`);
+
+  const backupFile = files.find((file) => stripRoot(file.webkitRelativePath) === BACKUP_PATH);
+  if (backupFile) {
+    log(`Encontrado ${BACKUP_PATH}: ${(await backupFile.text()).slice(0, 120)}`);
+  } else {
+    log(`NO se encontró ${BACKUP_PATH} en la carpeta.`);
+  }
+
+  const songs = files
+    .filter((file) => isAudio(file.name))
+    .map((file) => ({ relativePath: stripRoot(file.webkitRelativePath), getFile: async () => file }));
+  log(`Canciones de audio: ${songs.length}.`);
+  showSongs(songs);
+});
+
+document.getElementById("downloadBackups").addEventListener("click", () => {
+  for (let index = 0; index < 3; index++) {
+    setTimeout(() => {
+      const url = URL.createObjectURL(new Blob([buildBackup()], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "uriyya-backup.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      log(`Descarga ${index + 1} solicitada (${index === 0 ? "con" : "sin"} gesto del usuario).`);
+    }, index * 2500);
+  }
+});
+
+// ---------- Chrome: File System Access ----------
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("uriyya-phase0", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("handles");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function storeHandle(handle) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction("handles", "readwrite");
+    tx.objectStore("handles").put(handle, "library");
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function loadHandle() {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction("handles").objectStore("handles").get("library");
+    request.onsuccess = () => resolve(request.result ?? null);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function collectAudio(handle, prefix, results) {
+  for await (const [name, child] of handle.entries()) {
+    const path = prefix ? `${prefix}/${name}` : name;
+    if (child.kind === "directory") {
+      await collectAudio(child, path, results);
+    } else if (isAudio(name)) {
+      results.push({ relativePath: path, getFile: () => child.getFile() });
+    }
+  }
+  return results;
+}
+
+async function scanDirectory() {
+  const start = performance.now();
+  const songs = await collectAudio(directoryHandle, "", []);
+  log(`Escaneo: ${songs.length} canciones en ${Math.round(performance.now() - start)} ms.`);
+  showSongs(songs);
+}
+
+document.getElementById("pickDir").addEventListener("click", async () => {
+  if (!("showDirectoryPicker" in window)) {
+    log("Este navegador NO tiene showDirectoryPicker.");
+    return;
+  }
+  try {
+    directoryHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+    await storeHandle(directoryHandle);
+    log(`Carpeta elegida y guardada: ${directoryHandle.name}`);
+    await scanDirectory();
+  } catch (error) {
+    log(`ERROR: ${error.message}`);
+  }
+});
+
+document.getElementById("restoreDir").addEventListener("click", async () => {
+  try {
+    const handle = await loadHandle();
+    if (!handle) {
+      log("No hay carpeta guardada.");
+      return;
+    }
+    let permission = await handle.queryPermission({ mode: "readwrite" });
+    log(`Permiso al recuperar (sin preguntar): ${permission}`);
+    if (permission !== "granted") {
+      permission = await handle.requestPermission({ mode: "readwrite" });
+      log(`Permiso tras solicitarlo: ${permission}`);
+    }
+    if (permission === "granted") {
+      directoryHandle = handle;
+      await scanDirectory();
+    }
+  } catch (error) {
+    log(`ERROR: ${error.message}`);
+  }
+});
+
+document.getElementById("writeBackup").addEventListener("click", async () => {
+  if (!directoryHandle) {
+    log("Primero elige o recupera la carpeta.");
+    return;
+  }
+  try {
+    const folder = await directoryHandle.getDirectoryHandle("_uriyya", { create: true });
+    const file = await folder.getFileHandle("backup.json", { create: true });
+    const writable = await file.createWritable();
+    await writable.write(buildBackup());
+    await writable.close();
+    log(`Escrito ${BACKUP_PATH} correctamente.`);
+  } catch (error) {
+    log(`ERROR al escribir backup: ${error.message}`);
+  }
+});
+
+// ---------- Entorno y offline ----------
+document.getElementById("env").textContent =
+  `${navigator.userAgent} | contexto seguro: ${window.isSecureContext} | showDirectoryPicker: ${"showDirectoryPicker" in window}`;
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js")
+    .then(() => log(`Service worker registrado. Controlando esta página: ${Boolean(navigator.serviceWorker.controller)}`))
+    .catch((error) => log(`ERROR service worker: ${error.message}`));
+} else {
+  log("Este navegador NO tiene service worker.");
+}
+</script>
+</body>
+</html>
