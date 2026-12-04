@@ -2,7 +2,13 @@
 
 Página desechable para validar Firefox y Chrome 138 en macOS 11 antes de migrar a PWA. No forma parte de la app.
 
-## Ejecutar (en la misma Mac)
+## Publicado
+
+https://bhbarquero-dev.github.io/uriyya-music-player/prototype/
+
+Se despliega con `.github/workflows/prototype-pages.yml` al hacer push a la rama `claude/awesome-allen-9z4p1n`. Para la prueba offline: abrir la página una vez, apagar el Wi-Fi y recargar.
+
+## Ejecutar en local (alternativa)
 
 ```bash
 cd prototype
