@@ -17,7 +17,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  # Decides whether the pull request touches anything that needs validation.
+  # Decides whether the pull request touches anything that needs validation,
+  # and whether it changes dependencies that need an audit.
   # A trigger-level `paths-ignore` would leave the required `ci-ok` check
   # unreported on documentation-only pull requests and block them forever.
   changes:
@@ -25,6 +26,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.detect.outputs.code }}
+      npm: ${{ steps.detect.outputs.npm }}
+      cargo: ${{ steps.detect.outputs.cargo }}
     steps:
       - name: Checkout
         if: github.event_name == 'pull_request'
@@ -39,6 +42,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           code=true
+          npm=false
+          cargo=false
           if [ "$EVENT_NAME" = "pull_request" ]; then
             code=false
             # HEAD is the merge commit of the pull request; its first parent is the base branch.
@@ -46,12 +51,30 @@ jobs:
             changed_files="$(git diff --name-only HEAD^1 HEAD)"
             while IFS= read -r file; do
               case "$file" in
+                package.json|pnpm-lock.yaml|pnpm-workspace.yaml) npm=true ;;
+                src-tauri/Cargo.toml|src-tauri/Cargo.lock) cargo=true ;;
+              esac
+              case "$file" in
                 ''|*.md|docs/*|LICENSE|.gitignore|.vscode/*|.github/dependabot.yml|.github/workflows/cd.yml|.github/workflows/release.yml) ;;
-                *) code=true; break ;;
+                *) code=true ;;
               esac
             done <<< "$changed_files"
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo "code=$code"
+            echo "npm=$npm"
+            echo "cargo=$cargo"
+          } >> "$GITHUB_OUTPUT"
+
+  # Kept apart from `validate` so a newly published advisory never hides the test
+  # results nor blocks a pull request that does not change dependencies.
+  audit:
+    needs: changes
+    if: needs.changes.outputs.npm == 'true' || needs.changes.outputs.cargo == 'true'
+    uses: ./.github/workflows/audit.yml
+    with:
+      npm: ${{ needs.changes.outputs.npm == 'true' }}
+      cargo: ${{ needs.changes.outputs.cargo == 'true' }}
 
   validate:
     needs: changes
@@ -82,26 +105,13 @@ jobs:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
-        with:
-          tool: cargo-audit
-
-      - name: Audit Rust dependencies
-        working-directory: src-tauri
-        run: cargo audit
-
       - name: Install system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-          version: 1.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Audit frontend dependencies
-        run: pnpm audit --audit-level=high
 
       - name: Lint
         run: pnpm lint
@@ -157,7 +167,7 @@ jobs:
 
   # The only check that should be marked as required: it always reports a result.
   ci-ok:
-    needs: [changes, validate]
+    needs: [changes, audit, validate]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
@@ -165,8 +175,10 @@ jobs:
       - name: Check results
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
         run: |
-          echo "changes: $CHANGES_RESULT, validate: $VALIDATE_RESULT"
+          echo "changes: $CHANGES_RESULT, audit: $AUDIT_RESULT, validate: $VALIDATE_RESULT"
           [ "$CHANGES_RESULT" = "success" ] || exit 1
+          [ "$AUDIT_RESULT" = "success" ] || [ "$AUDIT_RESULT" = "skipped" ] || exit 1
           [ "$VALIDATE_RESULT" = "success" ] || [ "$VALIDATE_RESULT" = "skipped" ] || exit 1

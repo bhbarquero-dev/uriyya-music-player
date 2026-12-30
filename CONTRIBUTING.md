@@ -145,17 +145,18 @@ Closes #123
 
 ## Continuous Integration and Releases
 
-Three GitHub Actions workflows cover the pipeline:
+Four GitHub Actions workflows cover the pipeline:
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `ci.yml` | Pull requests to `main` | `cargo audit`, `pnpm audit --audit-level=high`, lint, type check, unit tests, e2e tests, frontend build, and a debug Tauri build |
+| `ci.yml` | Pull requests to `main` | Dependency audit when dependencies change, lint, type check, unit tests, e2e tests, frontend build, and a debug Tauri build |
+| `audit.yml` | Weekly, on demand, and from `ci.yml` | `pnpm audit --audit-level=high` when npm dependencies change and `cargo audit` when Rust dependencies change; both on the weekly run |
 | `cd.yml` | Pushes to `main` | Runs CI, then builds installers for macOS (Intel), Linux, and Windows and uploads them as workflow artifacts |
 | `release.yml` | A GitHub Release is published | Runs CI, then builds all bundles for the three platforms, attaches them to the release, and attests build provenance |
 
 A pull request that only touches documentation (any `*.md` file, `docs/**`, `LICENSE`) or the other paths listed in the `changes` job of `ci.yml` skips the `validate` job. CD is skipped for the same kind of change through `paths-ignore` in `cd.yml`.
 
-`ci.yml` ends with a `ci-ok` job that always reports: it passes when `validate` passed or was skipped, and fails otherwise. `ci-ok` is the check to mark as required in the `main` ruleset. Do not require `validate` directly, and do not add `paths-ignore` to the pull request trigger: a required check that never runs leaves the pull request blocked.
+`ci.yml` ends with a `ci-ok` job that always reports: it passes when `audit` and `validate` each passed or were skipped, and fails otherwise. `ci-ok` is the check to mark as required in the `main` ruleset. Do not require `validate` directly, and do not add `paths-ignore` to the pull request trigger: a required check that never runs leaves the pull request blocked.
 
 `package.json` is the source of truth for the app version: change it there and nowhere else. `src-tauri/tauri.conf.json` and the sidebar footer read it directly. `scripts/sync-version.mjs` copies it into `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`; it runs at the start of `pnpm dev` and `pnpm build` (and therefore of every Tauri build, including CD and releases), or on demand with `pnpm sync:version`. Commit the Cargo files it updates. The release tag (`vX.Y.Z`) is created by hand and is not checked against the version.
 
@@ -164,6 +165,6 @@ A pull request that only touches documentation (any `*.md` file, `docs/**`, `LIC
 - Group Dependabot PRs into one branch/PR; keep major bumps in their own PR
 - `@tauri-apps/*` (api, cli, plugins) and their Rust crates (`tauri`, `tauri-plugin-*`) must match on major.minor, or `pnpm tauri build` fails. After `cargo update`, bump the npm side with `pnpm update --latest` and confirm `pnpm tauri info` shows no mismatch
 - Prefer `cargo update -p <crate>`, then raise the minimum versions in `src-tauri/Cargo.toml` to match the lockfile
-- A high vulnerability in a transitive dependency (e.g. `vite`, `undici`) fails every PR. Fix it with `pnpm update <pkg> -r`
-- GitHub Actions are pinned by SHA with a version comment. Take the new SHA from the Dependabot PR and update every workflow that uses the action (`ci.yml`, `cd.yml`, `release.yml`)
+- A high vulnerability in a transitive dependency (e.g. `vite`, `undici`) fails the weekly audit and every PR that changes dependencies of the same ecosystem. Fix it with `pnpm update <pkg> -r`
+- GitHub Actions are pinned by SHA with a version comment. Take the new SHA from the Dependabot PR and update every workflow that uses the action (`ci.yml`, `audit.yml`, `cd.yml`, `release.yml`)
 - Rust may not compile locally on Windows without the MSVC linker (`link.exe`); rely on CI for the Rust check
