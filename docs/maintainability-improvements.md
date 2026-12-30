@@ -542,8 +542,7 @@ Do this after 10.5, so the refactor is checked by a linter.
 | --- | --- | --- |
 | `cd.yml`, "Upload artifacts" | `if-no-files-found: ignore`. If a bundle path changes or a build produces nothing, the run is green with no installer | Use `error`. Give each matrix entry its own exact path instead of five overlapping globs |
 | `cd.yml`, artifacts | No `retention-days`, so every merge to `main` keeps three installers for the repository's default retention period | Set `retention-days: 14` |
-| `ci.yml`, both audit steps | They run inside the only job, before lint and tests. A new advisory in a transitive dependency fails every open PR for a reason unrelated to the change (already noted in `CONTRIBUTING.md`), and hides the result of the other checks | Move both audits to their own job so the other results stay visible. Add a weekly `schedule` run on `main` that opens an issue on failure, so advisories are found when they are published and not when the next PR is opened |
-| `ci.yml`, step order | Rust setup and `cargo audit` run before `pnpm lint` and `tsc` | Order the cheap checks first. Low value while the run takes 2 minutes |
+| `ci.yml`, step order | Rust setup runs before `pnpm lint` and `tsc` | Order the cheap checks first. Low value while the run takes 2 minutes |
 | `playwright.config.ts` | `reporter: 'html'` only. Failures appear in an artifact, not on the PR | In CI use `[['github'], ['html']]` to get inline annotations |
 | e2e scope | Playwright runs against the Vite dev server in Chromium. `e2e/arrow-navigation.spec.ts` builds song rows by injecting DOM and simulates selection itself, so it does not exercise the app's own navigation code | Rewrite the spec to drive the real UI with a mocked Tauri IPC layer (`@tauri-apps/api/mocks`), and run e2e against `vite preview` so the production bundle is what is tested |
 
